@@ -1,0 +1,365 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Log Analyzer — Single File</title>
+  <style>
+    :root{--bg:#0f1724;--card:#0b1220;--accent:#06b6d4;--muted:#94a3b8;--glass: rgba(255,255,255,0.03)}
+    *{box-sizing:border-box}
+    body{font-family:Inter,system-ui,Segoe UI,Roboto,Helvetica,Arial; margin:0; background:linear-gradient(180deg,#071023 0%, #081627 100%); color:#e6eef6;}
+    header{padding:24px 28px; display:flex;gap:16px;align-items:center;border-bottom:1px solid rgba(255,255,255,0.04)}
+    h1{font-size:20px;margin:0}
+    .container{max-width:1100px;margin:28px auto;padding:18px}
+    .grid{display:grid;grid-template-columns: 360px 1fr; gap:18px}
+
+    /* left panel */
+    .card{background:linear-gradient(180deg, rgba(255,255,255,0.02), rgba(255,255,255,0.01)); border-radius:12px;padding:16px;box-shadow: 0 6px 20px rgba(2,6,23,0.6); border:1px solid rgba(255,255,255,0.03)}
+    .upload-area{border:2px dashed rgba(255,255,255,0.04); padding:14px;border-radius:10px; text-align:center}
+    input[type=file]{display:none}
+    .btn{display:inline-block;padding:8px 12px;border-radius:8px;background:var(--accent);color:#031322;font-weight:600;text-decoration:none;cursor:pointer}
+    .muted{color:var(--muted);font-size:13px}
+    .stat-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-top:12px}
+    .stat{background:var(--glass);padding:10px;border-radius:8px;text-align:center}
+    .stat h3{margin:0;font-size:18px}
+    .stat p{margin:6px 0 0;color:var(--muted);font-size:13px}
+
+    /* right panel */
+    .controls{display:flex;gap:8px;align-items:center;margin-bottom:12px}
+    .controls input[type=text]{flex:1;padding:8px;border-radius:8px;border:1px solid rgba(255,255,255,0.04);background:transparent;color:inherit}
+    .controls .small{padding:6px 10px;font-size:13px}
+    textarea#rawlog{width:100%;height:220px;padding:12px;border-radius:10px;border:1px solid rgba(255,255,255,0.04);background:#081225;color:inherit;resize:vertical}
+
+    table{width:100%;border-collapse:collapse;margin-top:12px}
+    th,td{padding:8px;text-align:left;border-bottom:1px solid rgba(255,255,255,0.03);font-size:13px}
+    th{color:var(--muted);font-weight:600}
+
+    .flex{display:flex;gap:10px;align-items:center}
+    .chip{background:rgba(255,255,255,0.03);padding:6px 8px;border-radius:999px;font-size:13px}
+
+    footer{color:var(--muted);font-size:13px;margin-top:14px}
+
+    /* responsive */
+    @media (max-width:900px){.grid{grid-template-columns:1fr}.container{padding:12px}}
+  </style>
+</head>
+<body>
+  <header>
+    <div style="width:48px;height:48px;border-radius:10px;background:linear-gradient(90deg,#022235,#07384a);display:flex;align-items:center;justify-content:center;font-weight:700;color:var(--accent)">LA</div>
+    <div>
+      <h1>Log Analyzer</h1>
+      <div class="muted">Single-file HTML/CSS/JS project — drag & drop a log file, inspect, filter, export</div>
+    </div>
+  </header>
+
+  <main class="container">
+    <div class="grid">
+      <!-- Left panel: upload + quick stats -->
+      <div>
+        <div class="card">
+          <h2 style="margin:0 0 8px 0">Upload / Input</h2>
+          <div class="upload-area" id="dropzone">
+            <p class="muted">Drag & drop a log file here, or</p>
+            <label class="btn" for="fileInput">Choose file</label>
+            <input id="fileInput" type="file" accept=".log,text/*" />
+            <p class="muted" style="margin-top:8px">Or paste logs into the textbox on the right.</p>
+          </div>
+
+          <div class="stat-grid">
+            <div class="stat"><h3 id="totalLines">0</h3><p>Total lines</p></div>
+            <div class="stat"><h3 id="errors">0</h3><p>Errors</p></div>
+            <div class="stat"><h3 id="warnings">0</h3><p>Warnings</p></div>
+          </div>
+
+          <div style="margin-top:12px">
+            <h3 style="margin:0 0 8px 0">Top IPs</h3>
+            <table id="ipTable"><thead><tr><th>IP</th><th>Count</th></tr></thead><tbody></tbody></table>
+          </div>
+
+        </div>
+
+        <div class="card" style="margin-top:12px">
+          <h3 style="margin:0 0 8px 0">Export</h3>
+          <div class="flex">
+            <button id="exportCSV" class="btn small">Export CSV</button>
+            <button id="copyReport" class="btn small" style="background:#3b82f6">Copy summary</button>
+            <div class="muted">CSV includes parsed fields (timestamp,level,ip,message)</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Right panel: raw + filters + details -->
+      <div>
+        <div class="card">
+          <div class="controls">
+            <input id="filterText" type="text" placeholder="Filter by text / IP / level (e.g. ERROR)" />
+            <select id="levelSelect" class="small">
+              <option value="all">All levels</option>
+              <option value="ERROR">ERROR</option>
+              <option value="WARNING">WARNING</option>
+              <option value="INFO">INFO</option>
+              <option value="DEBUG">DEBUG</option>
+            </select>
+            <button id="applyFilter" class="btn small">Apply</button>
+          </div>
+
+          <textarea id="rawlog" placeholder="Paste logs here or upload a log file..."></textarea>
+
+          <h3 style="margin-top:12px">Parsed entries</h3>
+          <div class="muted">Showing up to first 1000 parsed entries (for performance)</div>
+          <table id="entriesTable"><thead><tr><th>#</th><th>Time</th><th>Level</th><th>IP</th><th>Message</th></tr></thead><tbody></tbody></table>
+        </div>
+
+        <div class="card" style="margin-top:12px">
+          <h3 style="margin:0 0 8px 0">Quick charts</h3>
+          <div style="display:flex;gap:12px;flex-wrap:wrap">
+            <canvas id="levelChart" width="380" height="150"></canvas>
+            <canvas id="ipChart" width="380" height="150"></canvas>
+          </div>
+          <footer>Tip: open browser console (F12) if something doesn't render — the app prints parsing errors there.</footer>
+        </div>
+      </div>
+    </div>
+  </main>
+
+  <script>
+    // ======= Utilities ========
+    const fileInput = document.getElementById('fileInput');
+    const dropzone = document.getElementById('dropzone');
+    const rawlog = document.getElementById('rawlog');
+    const totalLinesEl = document.getElementById('totalLines');
+    const errorsEl = document.getElementById('errors');
+    const warningsEl = document.getElementById('warnings');
+    const ipTableBody = document.querySelector('#ipTable tbody');
+    const entriesTableBody = document.querySelector('#entriesTable tbody');
+    const exportCSV = document.getElementById('exportCSV');
+    const copyReport = document.getElementById('copyReport');
+    const filterText = document.getElementById('filterText');
+    const applyFilter = document.getElementById('applyFilter');
+    const levelSelect = document.getElementById('levelSelect');
+
+    let parsedEntries = [];
+
+    // Safe regex helpers
+    const ipRegex = /(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)(?:\.(?:25[0-5]|2[0-4]\d|1?\d?\d)){3})/g;
+    const levelRegex = /\b(ERROR|WARN(?:ING)?|WARNING|INFO|DEBUG|CRITICAL)\b/i;
+    const timeRegex = /\[(.*?)\]|(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})/; // supports [dd/Mon/yyyy:..] and ISO
+
+    // Parse common Apache/Nginx combined log: 'ip - - [date] "METHOD /path HTTP/1.1" status size'
+    function parseCommonWebLog(line){
+      // quick detect: has quotes and method
+      const webMatch = line.match(/^(\S+) .*?\[(.*?)\] \"(GET|POST|PUT|DELETE|HEAD|OPTIONS) (.*?) /i);
+      if(!webMatch) return null;
+      const ip = webMatch[1];
+      const time = webMatch[2];
+      const endpoint = webMatch[4];
+      const level = (line.match(levelRegex)||[])[1] || 'INFO';
+      return {timestamp:time, level:level.toUpperCase(), ip, message: endpoint, raw:line};
+    }
+
+    // Generic parser: try to extract timestamp, level, IP, message
+    function parseLine(line){
+      if(!line || line.trim().length===0) return null;
+      // try web log first
+      let res = parseCommonWebLog(line);
+      if(res) return res;
+
+      // otherwise generic
+      const ipMatch = line.match(ipRegex);
+      const levelMatch = line.match(levelRegex);
+      const timeMatch = line.match(timeRegex);
+
+      const ip = ipMatch ? ipMatch[0] : '';
+      const level = levelMatch ? levelMatch[1].toUpperCase() : 'INFO';
+      const timestamp = timeMatch ? (timeMatch[1] || timeMatch[2]) : '';
+
+      // message: strip ip/time/level
+      let message = line.replace(ipRegex,'').replace(timeRegex,'').replace(levelRegex,'').trim();
+      if(message.length>200) message = message.slice(0,200)+'...';
+
+      return {timestamp, level, ip, message, raw:line};
+    }
+
+    function analyze(text){
+      const lines = text.split(/\r?\n/);
+      const entries = [];
+      for(const line of lines){
+        try{
+          const p = parseLine(line);
+          if(p) entries.push(p);
+        }catch(e){console.error('parse error',e,line)}
+      }
+      return entries;
+    }
+
+    function summarize(entries){
+      const totals = {lines:entries.length, ERROR:0, WARNING:0, INFO:0, DEBUG:0};
+      const ipCounts = {};
+      for(const e of entries){
+        const lvl = (e.level||'INFO').toUpperCase();
+        if(lvl in totals) totals[lvl]++;
+        else if(lvl==='WARN') totals.WARNING++;
+        if(e.ip){ ipCounts[e.ip] = (ipCounts[e.ip]||0)+1 }
+      }
+      return {totals, ipCounts};
+    }
+
+    function renderSummary(s){
+      totalLinesEl.textContent = s.totals.lines;
+      errorsEl.textContent = s.totals.ERROR || 0;
+      warningsEl.textContent = s.totals.WARNING || 0;
+
+      // top IPs
+      const arr = Object.entries(s.ipCounts).sort((a,b)=>b[1]-a[1]).slice(0,10);
+      ipTableBody.innerHTML = '';
+      for(const [ip,count] of arr){
+        const tr = document.createElement('tr');
+        tr.innerHTML = `<td>${ip}</td><td>${count}</td>`;
+        ipTableBody.appendChild(tr);
+      }
+
+      // render tables + charts
+      renderEntries(parsedEntries);
+      drawLevelChart(s.totals);
+      drawIPChart(arr);
+    }
+
+    function renderEntries(entries){
+      entriesTableBody.innerHTML = '';
+      const show = entries.slice(0,1000);
+      show.forEach((e,i)=>{
+        const tr = document.createElement('tr');
+        tr.innerHTML = `<td>${i+1}</td><td>${escapeHtml(e.timestamp||'')}</td><td>${escapeHtml(e.level||'')}</td><td>${escapeHtml(e.ip||'')}</td><td title="${escapeHtml(e.raw||'')}">${escapeHtml(e.message||'')}</td>`;
+        entriesTableBody.appendChild(tr);
+      })
+    }
+
+    function escapeHtml(s){ return (s+'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;') }
+
+    // ======= Charts (vanilla canvas) ========
+    function drawLevelChart(totals){
+      const canvas = document.getElementById('levelChart');
+      const ctx = canvas.getContext('2d');
+      ctx.clearRect(0,0,canvas.width,canvas.height);
+      const labels = ['ERROR','WARNING','INFO','DEBUG'];
+      const vals = labels.map(l=>totals[l]||0);
+      // bar chart
+      const max = Math.max(1,...vals);
+      const pad = 20;
+      const w = canvas.width; const h = canvas.height;
+      const barW = (w - pad*2) / labels.length * 0.6;
+      labels.forEach((lab,i)=>{
+        const x = pad + i*((w-pad*2)/labels.length) + ((w - pad*2)/labels.length - barW)/2;
+        const barH = (vals[i]/max) * (h - 50);
+        // color mapping
+        const color = lab==='ERROR'? '#ef4444' : lab==='WARNING'? '#f59e0b' : lab==='INFO'? '#06b6d4' : '#94a3b8';
+        // draw
+        roundRect(ctx,x,h-30-barH,barW,barH,6, true, false, color);
+        ctx.fillStyle = '#cbd5e1';
+        ctx.font = '12px system-ui';
+        ctx.fillText(vals[i], x + barW/2 - 6, h-36-barH);
+        ctx.fillStyle = '#94a3b8';
+        ctx.fillText(lab, x + barW/2 - ctx.measureText(lab).width/2, h-8);
+      })
+    }
+
+    function drawIPChart(ipArr){
+      const canvas = document.getElementById('ipChart');
+      const ctx = canvas.getContext('2d');
+      ctx.clearRect(0,0,canvas.width,canvas.height);
+      if(ipArr.length===0){ctx.fillStyle='#94a3b8';ctx.fillText('No IP data',10,20);return}
+      const w = canvas.width; const h = canvas.height; const pad = 20;
+      const max = Math.max(...ipArr.map(a=>a[1]));
+      const barH = 16; let y = pad;
+      ipArr.slice(0,8).forEach(([ip,count])=>{
+        const barW = (count/max) * (w - pad*2 - 100);
+        ctx.fillStyle = '#0ea5a4';
+        roundRect(ctx, pad, y, barW, barH, 6, true, false);
+        ctx.fillStyle = '#cbd5e1';
+        ctx.font='12px system-ui';
+        ctx.fillText(ip, pad + barW + 8, y + 12);
+        ctx.fillStyle='#94a3b8';
+        ctx.fillText(count, w - 36, y + 12);
+        y += barH + 8;
+      })
+    }
+
+    function roundRect(ctx, x, y, width, height, radius, fill, stroke, fillColor){
+      if (typeof stroke === 'undefined') stroke = true;
+      if (typeof radius === 'undefined') radius = 5;
+      if (typeof radius === 'number') radius = {tl: radius, tr: radius, br: radius, bl: radius};
+      ctx.beginPath();
+      ctx.moveTo(x + radius.tl, y);
+      ctx.lineTo(x + width - radius.tr, y);
+      ctx.quadraticCurveTo(x + width, y, x + width, y + radius.tr);
+      ctx.lineTo(x + width, y + height - radius.br);
+      ctx.quadraticCurveTo(x + width, y + height, x + width - radius.br, y + height);
+      ctx.lineTo(x + radius.bl, y + height);
+      ctx.quadraticCurveTo(x, y + height, x, y + height - radius.bl);
+      ctx.lineTo(x, y + radius.tl);
+      ctx.quadraticCurveTo(x, y, x + radius.tl, y);
+      ctx.closePath();
+      if(fill){ ctx.fillStyle = fillColor || '#075985'; ctx.fill(); }
+      if(stroke){ ctx.strokeStyle = 'rgba(255,255,255,0.03)'; ctx.stroke(); }
+    }
+
+    // ======= Events & I/O ========
+    fileInput.addEventListener('change', async (e)=>{
+      const f = e.target.files[0];
+      if(!f) return;
+      const txt = await f.text();
+      rawlog.value = txt;
+      runAnalysis();
+    })
+
+    // drag drop
+    dropzone.addEventListener('dragover', (e)=>{ e.preventDefault(); dropzone.style.borderColor = 'rgba(255,255,255,0.12)'; });
+    dropzone.addEventListener('dragleave', (e)=>{ dropzone.style.borderColor = '' });
+    dropzone.addEventListener('drop', async (e)=>{ e.preventDefault(); dropzone.style.borderColor = ''; const f = e.dataTransfer.files[0]; if(f){ const txt = await f.text(); rawlog.value = txt; runAnalysis(); } });
+
+    // apply filter
+    applyFilter.addEventListener('click', ()=>{ runAnalysis(); });
+
+    // export csv
+    exportCSV.addEventListener('click', ()=>{
+      if(parsedEntries.length===0){ alert('No parsed entries to export'); return }
+      const rows = [['timestamp','level','ip','message']];
+      for(const e of parsedEntries) rows.push([e.timestamp||'',e.level||'',e.ip||'',e.message.replace(/\n/g,' ')||'']);
+      const csv = rows.map(r=>r.map(cell=>`"${String(cell).replace(/"/g,'""')}"`).join(',')).join('\n');
+      const blob = new Blob([csv],{type:'text/csv'});
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a'); a.href = url; a.download = 'log-report.csv'; document.body.appendChild(a); a.click(); a.remove(); URL.revokeObjectURL(url);
+    })
+
+    copyReport.addEventListener('click', ()=>{
+      const s = summarize(parsedEntries);
+      const topIPs = Object.entries(s.ipCounts).sort((a,b)=>b[1]-a[1]).slice(0,5).map(x=>x.join(':')).join('\n');
+      const txt = `Lines: ${s.totals.lines}\nErrors: ${s.totals.ERROR||0}\nWarnings: ${s.totals.WARNING||0}\nTop IPs:\n${topIPs}`;
+      navigator.clipboard.writeText(txt).then(()=>alert('Summary copied to clipboard'))
+    })
+
+    // keyboard shortcut: Ctrl+Enter -> analyze
+    rawlog.addEventListener('keydown', (e)=>{ if((e.ctrlKey||e.metaKey) && e.key==='Enter'){ runAnalysis(); } })
+
+    function runAnalysis(){
+      const text = rawlog.value || '';
+      parsedEntries = analyze(text);
+      const filter = (filterText.value||'').trim().toLowerCase();
+      const levelFilter = levelSelect.value;
+      let shown = parsedEntries;
+      if(levelFilter && levelFilter!=='all') shown = shown.filter(e=> (e.level||'').toUpperCase() === levelFilter.toUpperCase());
+      if(filter){ shown = shown.filter(e=> JSON.stringify(e).toLowerCase().includes(filter)); }
+      const summ = summarize(parsedEntries);
+      renderSummary(summ);
+      // after rendering summary, also render filtered entries
+      renderEntries(shown);
+    }
+
+    // initial sample: small example
+    const sample = `127.0.0.1 - - [10/Oct/2023:13:55:36 +0000] "GET /index.html HTTP/1.1" 200 2326\n2023-10-10T13:56:00 ERROR Failed to connect to database from 10.0.0.5\n10.0.0.5 - - [10/Oct/2023:14:00:00 +0000] \"POST /api/login HTTP/1.1\" 401 142\n[2023-10-10 14:02:00] WARNING disk space low on server-1\n192.168.1.42 - - [11/Oct/2023:09:12:11 +0000] \"GET /admin HTTP/1.1\" 403 721\n`;
+    rawlog.value = sample;
+    runAnalysis();
+
+  </script>
+</body>
+</html>
